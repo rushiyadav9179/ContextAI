@@ -1,0 +1,22 @@
+{
+    "name":  "contextai",
+    "version":  "1.0.0",
+    "description":  "",
+    "main":  "index.js",
+    "scripts":  {
+                    "test":  "echo \"Error: no test specified\" \u0026\u0026 exit 1",
+                    "dev":  "concurrently \"npm --prefix apps/api run dev\" \"npm --prefix apps/web run dev\"",
+                    "build":  "npm --prefix apps/api run build \u0026\u0026 npm --prefix apps/web run build",
+                    "dev:web":  "npm --prefix apps/web run dev",
+                    "dev:api":  "npm --prefix apps/api run dev"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "private":  true,
+    "devDependencies":  {
+                            "concurrently":  "^10.1.0"
+                        }
+}
