@@ -103,26 +103,12 @@ export interface WorkflowStage {
 }
 
 export interface UserSettings {
-  profile: {
-    name: string
-    email: string
-    role: string
-    workspaceName: string
-  }
-  ai: {
-    preferredModel: string
-    temperature: number
-    strictCitations: boolean
-    streamResponses: boolean
-  }
+
   ragDefaults: {
-    chunkSize: number
-    chunkOverlap: number
     topK: number
-    embeddingModel: EmbeddingModelId
   }
+
   appearance: {
-    density: 'comfortable' | 'compact'
     reducedMotion: boolean
   }
 }

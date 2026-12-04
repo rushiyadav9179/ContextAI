@@ -1,53 +1,72 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
+
 import {
   FileText,
   FlaskConical,
-  Home,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  Sparkles,
 } from 'lucide-react'
+
 import { BrandLogo } from '@/components/layout/BrandLogo'
-import { Badge } from '@/components/ui/Badge'
 import { cn } from '@/lib/cn'
 
 const NAV_ITEMS = [
-  { to: '/chat', label: 'Chat', shortLabel: 'Chat', icon: MessageSquare },
-  { to: '/library', label: 'Documents', shortLabel: 'Library', icon: FileText },
-  { to: '/playground', label: 'RAG Playground', shortLabel: 'Playground', icon: FlaskConical },
-  { to: '/settings', label: 'Settings', shortLabel: 'Settings', icon: Settings },
+  {
+    to: '/chat',
+    label: 'Chat',
+    shortLabel: 'Chat',
+    icon: MessageSquare,
+  },
+  {
+    to: '/library',
+    label: 'Documents',
+    shortLabel: 'Library',
+    icon: FileText,
+  },
+  {
+    to: '/playground',
+    label: 'RAG Studio',
+    shortLabel: 'Studio',
+    icon: FlaskConical,
+  },
 ] as const
 
 export function AppShell() {
+
   const [collapsed, setCollapsed] = useState(false)
+
   const location = useLocation()
   const isChatRoute = location.pathname.startsWith('/chat')
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-canvas text-ink">
-      {/* Desktop Collapsible Sidebar */}
+
+      {/* Desktop sidebar */}
       <aside
         className={cn(
-          'hidden md:flex flex-col border-r border-line bg-surface transition-[width] duration-200 ease-out shrink-0',
-          collapsed ? 'w-[72px]' : 'w-[244px]',
+          'hidden shrink-0 flex-col border-r border-line bg-surface-subtle md:flex transition-[width] duration-200',
+          collapsed ? 'w-[68px]' : 'w-[224px]',
         )}
       >
+
+        {/* Brand */}
         <div
           className={cn(
-            'flex h-16 items-center border-b border-line px-4',
+            'flex h-20 items-center px-4',
             collapsed ? 'justify-center' : 'justify-between',
           )}
         >
-          <BrandLogo compact={collapsed} to="/" />
+          <BrandLogo compact={collapsed} to="/chat" />
+
           {!collapsed && (
             <button
               type="button"
               onClick={() => setCollapsed(true)}
               aria-label="Collapse sidebar"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-subtle hover:bg-surface-subtle hover:text-ink"
+              className="rounded-lg p-2 text-ink-subtle hover:bg-surface-muted"
             >
               <PanelLeftClose className="h-4 w-4" />
             </button>
@@ -55,77 +74,94 @@ export function AppShell() {
         </div>
 
         {collapsed && (
-          <div className="flex justify-center pt-3">
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              aria-label="Expand sidebar"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-subtle hover:bg-surface-subtle hover:text-ink"
-            >
-              <PanelLeftOpen className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            aria-label="Expand sidebar"
+            className="mx-auto mb-4 rounded-lg p-2 text-ink-subtle hover:bg-surface-muted"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
         )}
 
-        <nav aria-label="Primary navigation" className="flex-1 space-y-1 p-3">
+        {/* Primary navigation */}
+        <nav
+          aria-label="Primary navigation"
+          className="flex-1 space-y-1 px-3"
+        >
+
           {NAV_ITEMS.map((item) => {
+
             const Icon = item.icon
+
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
-                title={collapsed ? item.label : undefined}
+                title={item.label}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+                    'flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition-colors',
                     collapsed && 'justify-center px-0',
                     isActive
                       ? 'bg-accent-soft text-accent'
-                      : 'text-ink-muted hover:bg-surface-subtle hover:text-ink',
+                      : 'text-ink-muted hover:bg-surface-muted hover:text-ink',
                   )
                 }
               >
-                <Icon className="h-4.5 w-4.5 shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                <Icon className="h-[18px] w-[18px] shrink-0" />
+
+                {!collapsed && <span>{item.label}</span>}
+
               </NavLink>
             )
           })}
+
         </nav>
 
-        <div className="border-t border-line p-3 space-y-2">
-          {!collapsed && (
-            <div className="rounded-xl border border-violet-200/70 bg-lavender-soft/60 px-3 py-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-800">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Interactive Demo Mode</span>
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-violet-700/90">
-                Using illustrative demo data. No external LLM keys exposed.
-              </p>
-            </div>
-          )}
+        {/* Bottom settings */}
+        <div className="p-3">
 
           <NavLink
-            to="/"
-            title={collapsed ? 'Overview' : undefined}
-            className={cn(
-              'flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-ink-subtle hover:bg-surface-subtle hover:text-ink',
-              collapsed && 'justify-center px-0',
-            )}
+            to="/settings"
+            title="Settings"
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-3 rounded-xl px-3 py-3 text-sm',
+                collapsed && 'justify-center px-0',
+                isActive
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-ink-muted hover:bg-surface-muted',
+              )
+            }
           >
-            <Home className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>Back to Landing</span>}
+            <Settings className="h-[18px] w-[18px] shrink-0" />
+
+            {!collapsed && <span>Settings</span>}
+
           </NavLink>
+
         </div>
+
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Mobile Top Header (non-chat routes; ChatPage renders its own app-like header) */}
+
+        {/* Mobile header */}
         {!isChatRoute && (
-          <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur-md md:hidden pt-safe">
-            <BrandLogo to="/" />
-            <Badge variant="demo">Demo Mode</Badge>
+          <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-4 md:hidden">
+
+            <BrandLogo to="/chat" />
+
+            <NavLink
+              to="/settings"
+              aria-label="Settings"
+              className="rounded-lg p-2 text-ink-muted"
+            >
+              <Settings className="h-5 w-5" />
+            </NavLink>
+
           </header>
         )}
 
@@ -140,41 +176,45 @@ export function AppShell() {
           <Outlet />
         </main>
 
-        {/* Mobile Bottom Navigation */}
+        {/* Mobile navigation */}
         <nav
           aria-label="Mobile navigation"
-          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-line bg-surface/95 backdrop-blur-md md:hidden pb-safe"
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-line bg-surface md:hidden pb-safe"
         >
-          {NAV_ITEMS.map((item) => {
+
+          {[
+            ...NAV_ITEMS,
+            {
+              to: '/settings',
+              label: 'Settings',
+              shortLabel: 'Settings',
+              icon: Settings,
+            },
+          ].map((item) => {
+
             const Icon = item.icon
+
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
                   cn(
-                    'flex min-h-[52px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors',
-                    isActive ? 'text-accent' : 'text-ink-subtle hover:text-ink',
+                    'flex min-h-[52px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium',
+                    isActive
+                      ? 'text-accent'
+                      : 'text-ink-subtle',
                   )
                 }
               >
-                {({ isActive }) => (
-                  <>
-                    <span
-                      className={cn(
-                        'flex h-7 w-12 items-center justify-center rounded-full transition-colors',
-                        isActive && 'bg-accent-soft',
-                      )}
-                    >
-                      <Icon className="h-4.5 w-4.5" />
-                    </span>
-                    <span className="truncate">{item.shortLabel}</span>
-                  </>
-                )}
+                <Icon className="h-5 w-5" />
+                <span>{item.shortLabel}</span>
               </NavLink>
             )
           })}
+
         </nav>
+
       </div>
     </div>
   )

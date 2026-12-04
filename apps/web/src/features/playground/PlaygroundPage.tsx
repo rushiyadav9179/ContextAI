@@ -1,544 +1,760 @@
-import { useMemo, useState } from 'react'
-import {
-  Activity,
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  Cpu,
-  Database,
-  Play,
-  RotateCcw,
-  SlidersHorizontal,
-  Sparkles,
-} from 'lucide-react'
-import { toast } from 'sonner'
-import { Badge } from '@/components/ui/Badge'
-import { Button } from '@/components/ui/Button'
-import { Card } from '@/components/ui/Card'
-import { Sheet } from '@/components/ui/Sheet'
-import { Slider } from '@/components/ui/Slider'
+import { useState } from 'react'
 import { useAppState } from '@/context/useAppState'
+
 import {
-  DEFAULT_PROMPT_TEMPLATE,
-  DEMO_PLAYGROUND_CHUNKS,
-  DEMO_WORKFLOW_STAGES,
-  EMBEDDING_MODELS,
-} from '@/data/demoData'
-import { cn } from '@/lib/cn'
-import type { EmbeddingModelId, PlaygroundConfig, WorkflowStage } from '@/types'
+  Play,
+  LoaderCircle,
+  CheckCircle2,
+  ArrowDown,
+  FlaskConical,
+} from 'lucide-react'
+
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+
+import {
+  askQuestion,
+  searchKnowledge,
+  type RagResponse,
+  type SearchResponse,
+} from '@/services/ragService'
+
+type Tab = 'retrieval' | 'tokens' | 'workflow' | 'answer'
+type Mode = 'search' | 'rag'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'retrieval', label: 'Retrieval' },
+  { id: 'tokens', label: 'Tokens' },
+  { id: 'workflow', label: 'Workflow' },
+  { id: 'answer', label: 'Answer' },
+]
 
 export function PlaygroundPage() {
+
+  const [query, setQuery] = useState('')
   const { settings } = useAppState()
 
-  const [config, setConfig] = useState<PlaygroundConfig>({
-    chunkSize: settings.ragDefaults.chunkSize,
-    chunkOverlap: settings.ragDefaults.chunkOverlap,
-    topK: settings.ragDefaults.topK,
-    embeddingModel: settings.ragDefaults.embeddingModel,
-    promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-  })
+const [topK, setTopK] =
+  useState(settings.ragDefaults.topK)
 
-  const [query, setQuery] = useState(
-    'How does hybrid retrieval combine dense embeddings and BM25?',
-  )
-  const [isRunning, setIsRunning] = useState(false)
-  const [stages, setStages] = useState<WorkflowStage[]>(DEMO_WORKFLOW_STAGES)
-  const [configSheetOpen, setConfigSheetOpen] = useState(false)
+  const [mode, setMode] = useState<Mode>('rag')
+  const [tab, setTab] = useState<Tab>('retrieval')
 
-  const selectedModelInfo =
-    EMBEDDING_MODELS.find((m) => m.id === config.embeddingModel) ?? EMBEDDING_MODELS[0]
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const retrievedChunks = useMemo(() => {
-    const terms = query
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((t) => t.length > 2)
+  const [ragResult, setRagResult] =
+    useState<RagResponse | null>(null)
 
-    const scored = DEMO_PLAYGROUND_CHUNKS.map((chunk) => {
-      const contentLower = chunk.content.toLowerCase()
-      const hits = terms.filter((t) => contentLower.includes(t)).length
-      const modelBoost = config.embeddingModel === 'text-embedding-3-large' ? 0.01 : 0
-      const adjustedScore = Math.min(0.98, Number((chunk.score + hits * 0.01 + modelBoost).toFixed(2)))
-      const scaledTokens = Math.min(
-        config.chunkSize,
-        Math.round((chunk.tokens / 512) * config.chunkSize),
-      )
-      return {
-        ...chunk,
-        score: adjustedScore,
-        tokens: scaledTokens,
-      }
-    }).sort((a, b) => b.score - a.score)
+  const [searchResult, setSearchResult] =
+    useState<SearchResponse | null>(null)
 
-    return scored.slice(0, config.topK)
-  }, [query, config.topK, config.chunkSize, config.embeddingModel])
+  // Execute selected analysis mode
+  async function runAnalysis() {
 
-  const metrics = useMemo(() => {
-    const contextTokens = retrievedChunks.reduce((acc, c) => acc + c.tokens, 0)
-    const promptBaseTokens = Math.round(config.promptTemplate.length / 4)
-    const queryTokens = Math.max(8, Math.round(query.length / 4))
-    const inputTokens = contextTokens + promptBaseTokens + queryTokens
-    const outputTokens = 215 + config.topK * 14
-    const contextWindowMax = selectedModelInfo.maxTokens
-    const utilizationPct = Math.min(
-      100,
-      Math.round(((inputTokens + outputTokens) / contextWindowMax) * 100),
-    )
-    const totalLatencyMs = stages.reduce((acc, s) => acc + s.durationMs, 0)
+    const question = query.trim()
 
-    return {
-      inputTokens,
-      outputTokens,
-      contextWindowMax,
-      utilizationPct,
-      totalLatencyMs,
-    }
-  }, [retrievedChunks, config.promptTemplate, config.topK, query, selectedModelInfo, stages])
+    if (!question || loading) return
 
-  const runSimulation = () => {
-    if (!query.trim() || isRunning) return
-    setIsRunning(true)
+    setLoading(true)
+    setError(null)
+    setRagResult(null)
+    setSearchResult(null)
+    setTab('retrieval')
 
-    setStages((prev) => prev.map((s, i) => ({ ...s, status: i === 0 ? 'running' : 'idle' })))
+    try {
 
-    DEMO_WORKFLOW_STAGES.forEach((_, idx) => {
-      window.setTimeout(() => {
-        setStages((prev) =>
-          prev.map((s, sIdx) => {
-            if (sIdx <= idx) {
-              const jitter = Math.round((Math.random() - 0.5) * 18)
-              return {
-                ...s,
-                status: 'completed',
-                durationMs: Math.max(12, DEMO_WORKFLOW_STAGES[sIdx].durationMs + jitter),
-              }
-            }
-            if (sIdx === idx + 1) {
-              return { ...s, status: 'running' }
-            }
-            return s
-          }),
+      if (mode === 'search') {
+
+        const result = await searchKnowledge(
+          question,
+          topK
         )
 
-        if (idx === DEMO_WORKFLOW_STAGES.length - 1) {
-          setIsRunning(false)
-          toast.success('RAG simulation completed (demo metrics)')
-        }
-      }, (idx + 1) * 180)
-    })
+        setSearchResult(result)
+
+      } else {
+
+        const result = await askQuestion(
+          question,
+          topK
+        )
+
+        setRagResult(result)
+      }
+
+    } catch (error) {
+
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'Analysis failed'
+      )
+
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const renderControls = () => (
-    <div className="space-y-5">
-      <div className="space-y-4">
-        <Slider
-          id="pg-chunk-size"
-          label="Chunk Size"
-          min={256}
-          max={2048}
-          step={64}
-          unit="tokens"
-          value={config.chunkSize}
-          onChange={(v) => setConfig((prev) => ({ ...prev, chunkSize: v }))}
-          helper="Window size per chunk"
-        />
+  // Normalize search results and RAG citations
+  const chunks = searchResult
+    ? searchResult.results.map(chunk => ({
+        id: chunk.id,
+        source: chunk.metadata.source,
+        index: chunk.metadata.chunkIndex,
+        score: chunk.score,
+        content: chunk.text
+      }))
+    : (ragResult?.citations ?? []).map(chunk => ({
+        id: chunk.chunkId,
+        source: chunk.source,
+        index: chunk.chunkIndex,
+        score: chunk.score,
+        content: chunk.excerpt
+      }))
 
-        <Slider
-          id="pg-chunk-overlap"
-          label="Chunk Overlap"
-          min={0}
-          max={256}
-          step={16}
-          unit="tokens"
-          value={config.chunkOverlap}
-          onChange={(v) => setConfig((prev) => ({ ...prev, chunkOverlap: v }))}
-          helper="Context continuity"
-        />
+  const latency =
+    ragResult?.latencyMs ??
+    searchResult?.latencyMs
 
-        <Slider
-          id="pg-top-k"
-          label="Top-K Retrieval"
-          min={1}
-          max={6}
-          step={1}
-          unit="chunks"
-          value={config.topK}
-          onChange={(v) => setConfig((prev) => ({ ...prev, topK: v }))}
-          helper="Passages passed to LLM"
-        />
-      </div>
+  const highestScore =
+    ragResult?.highestScore ??
+    searchResult?.results[0]?.score
 
-      {/* Embedding Model Info */}
-      <div className="space-y-2 border-t border-line pt-4">
-        <label
-          htmlFor="pg-embedding-model"
-          className="text-sm font-medium text-ink"
-        >
-          Embedding Model
-        </label>
-        <select
-          id="pg-embedding-model"
-          value={config.embeddingModel}
-          onChange={(e) =>
-            setConfig((prev) => ({
-              ...prev,
-              embeddingModel: e.target.value as EmbeddingModelId,
-            }))
-          }
-          className="h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
-        >
-          {EMBEDDING_MODELS.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label} ({m.provider})
-            </option>
-          ))}
-        </select>
-
-        <div className="rounded-xl border border-line bg-canvas p-3 text-xs">
-          <div className="flex items-center justify-between text-ink-muted">
-            <span>Dimensions</span>
-            <span className="font-mono font-semibold text-ink">
-              {selectedModelInfo.dimensions.toLocaleString()}
-            </span>
-          </div>
-          <div className="mt-1 flex items-center justify-between text-ink-muted">
-            <span>Max Context</span>
-            <span className="font-mono font-semibold text-ink">
-              {selectedModelInfo.maxTokens.toLocaleString()} tok
-            </span>
-          </div>
-          <p className="mt-2 leading-relaxed text-ink-subtle">
-            {selectedModelInfo.description}
-          </p>
-        </div>
-      </div>
-
-      {/* Prompt Template Editor */}
-      <div className="space-y-2 border-t border-line pt-4">
-        <div className="flex items-center justify-between">
-          <label htmlFor="pg-prompt-template" className="text-sm font-medium text-ink">
-            Prompt Template
-          </label>
-          <button
-            type="button"
-            onClick={() =>
-              setConfig((prev) => ({ ...prev, promptTemplate: DEFAULT_PROMPT_TEMPLATE }))
-            }
-            className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Reset
-          </button>
-        </div>
-        <textarea
-          id="pg-prompt-template"
-          rows={6}
-          value={config.promptTemplate}
-          onChange={(e) =>
-            setConfig((prev) => ({ ...prev, promptTemplate: e.target.value }))
-          }
-          className="w-full rounded-xl border border-line bg-canvas p-3 font-mono text-xs leading-relaxed text-ink focus:border-accent focus:outline-none"
-        />
-        <p className="text-[11px] text-ink-subtle">
-          Supports <code className="font-mono">{'{{context}}'}</code> and{' '}
-          <code className="font-mono">{'{{question}}'}</code> variables.
-        </p>
-      </div>
-    </div>
-  )
+  const hasResult =
+    ragResult !== null || searchResult !== null
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+
+    <section className="mx-auto max-w-5xl px-4 py-8 sm:px-8 sm:py-12">
+
       {/* Header */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="demo">
-              <Sparkles className="h-3 w-3" />
-              Illustrative Demo Simulation
-            </Badge>
-            <Badge variant="neutral">Local State Controls</Badge>
-          </div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-            RAG Playground
-          </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Tune chunking, Top-K retrieval, and prompt templates. All scores and
-            timings below are illustrative demo simulations.
-          </p>
+
+      <header className="mb-8">
+
+        <div className="mb-4 inline-flex rounded-xl bg-accent-soft p-3 text-accent">
+
+          <FlaskConical size={23} />
+
         </div>
 
-        <Button
-          variant="outline"
-          onClick={() => setConfigSheetOpen(true)}
-          className="w-full sm:w-auto lg:hidden"
-        >
-          <SlidersHorizontal className="h-4 w-4 text-accent" />
-          <span>Configure RAG Parameters</span>
-        </Button>
-      </div>
+        <h1 className="font-serif text-4xl tracking-tight sm:text-5xl">
+          RAG Studio
+        </h1>
 
-      {/* Main Layout */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Desktop Controls Column */}
-        <aside className="hidden lg:col-span-4 lg:block">
-          <Card className="sticky top-6 p-5">
-            <div className="mb-4 flex items-center justify-between border-b border-line pb-3">
-              <h2 className="text-sm font-semibold text-ink">Retrieval Parameters</h2>
-              <SlidersHorizontal className="h-4 w-4 text-ink-subtle" />
-            </div>
-            {renderControls()}
-          </Card>
-        </aside>
+        <p className="mt-3 text-sm text-ink-muted sm:text-base">
+          Explore how your knowledge becomes answers.
+        </p>
 
-        {/* Diagnostics & Visualization Column */}
-        <div className="space-y-6 lg:col-span-8">
-          {/* Query Runner */}
-          <Card className="p-4 sm:p-5">
-            <label
-              htmlFor="pg-query"
-              className="block text-xs font-semibold uppercase tracking-wider text-ink-subtle"
-            >
-              Test Retrieval Query
-            </label>
-            <div className="mt-2 flex flex-col gap-2.5 sm:flex-row">
-              <input
-                id="pg-query"
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') runSimulation()
-                }}
-                placeholder="Enter a question to simulate retrieval…"
-                className="h-11 flex-1 rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink focus:border-accent focus:outline-none"
-              />
-              <Button
-                onClick={runSimulation}
-                disabled={isRunning || !query.trim()}
-                className="h-11 shrink-0"
-              >
-                <Play className="h-4 w-4" />
-                <span>{isRunning ? 'Simulating…' : 'Run Simulation'}</span>
-              </Button>
-            </div>
-          </Card>
+      </header>
 
-          {/* Metrics Summary Row */}
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Card className="p-4">
-              <div className="flex items-center justify-between text-xs text-ink-subtle">
-                <span>Response Latency (Demo)</span>
-                <Clock className="h-4 w-4 text-accent" />
-              </div>
-              <p className="mt-2 font-mono text-2xl font-semibold text-ink">
-                {metrics.totalLatencyMs} ms
-              </p>
-              <p className="mt-1 text-[11px] text-ink-subtle">
-                Retrieval + Rerank + Synthesis
-              </p>
-            </Card>
+      {/* Query configuration */}
 
-            <Card className="p-4">
-              <div className="flex items-center justify-between text-xs text-ink-subtle">
-                <span>Input / Output Tokens</span>
-                <Cpu className="h-4 w-4 text-accent" />
-              </div>
-              <p className="mt-2 font-mono text-2xl font-semibold text-ink">
-                {metrics.inputTokens}{' '}
-                <span className="text-sm font-normal text-ink-subtle">
-                  / {metrics.outputTokens}
-                </span>
-              </p>
-              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                <div
-                  className="bg-accent"
-                  style={{
-                    width: `${Math.round(
-                      (metrics.inputTokens / (metrics.inputTokens + metrics.outputTokens)) * 100,
-                    )}%`,
-                  }}
-                />
-                <div className="flex-1 bg-lavender" />
-              </div>
-            </Card>
-
-            <Card className="p-4">
-              <div className="flex items-center justify-between text-xs text-ink-subtle">
-                <span>Context Utilization</span>
-                <Database className="h-4 w-4 text-accent" />
-              </div>
-              <p className="mt-2 font-mono text-2xl font-semibold text-ink">
-                {metrics.utilizationPct}%
-              </p>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                <div
-                  className={cn(
-                    'h-full rounded-full transition-all',
-                    metrics.utilizationPct > 80 ? 'bg-amber-500' : 'bg-emerald-500',
-                  )}
-                  style={{ width: `${Math.max(4, metrics.utilizationPct)}%` }}
-                />
-              </div>
-            </Card>
-          </div>
-
-          {/* LangGraph Workflow Visualization */}
-          <Card className="p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">
-                  LangGraph Workflow Visualization
-                </h2>
-                <p className="text-xs text-ink-subtle">
-                  Illustrative stateful graph nodes and simulated execution order
-                </p>
-              </div>
-              <Badge variant="demo">Graph Preview</Badge>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-2.5 md:flex-row md:items-stretch md:gap-2">
-              {stages.map((stage, idx) => (
-                <div key={stage.id} className="flex flex-1 items-center gap-2">
-                  <div
-                    className={cn(
-                      'flex-1 rounded-xl border p-3 transition-colors',
-                      stage.status === 'running'
-                        ? 'border-accent bg-accent-soft/50'
-                        : stage.status === 'completed'
-                          ? 'border-line bg-canvas'
-                          : 'border-line bg-surface-subtle/50 opacity-70',
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-semibold text-ink">
-                        {stage.label}
-                      </span>
-                      {stage.status === 'completed' && (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      )}
-                      {stage.status === 'running' && (
-                        <Activity className="h-3.5 w-3.5 shrink-0 animate-pulse text-accent" />
-                      )}
-                    </div>
-                    <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-                      {stage.description}
-                    </p>
-                    <p className="mt-2 font-mono text-[11px] font-medium text-accent">
-                      {stage.durationMs} ms
-                    </p>
-                  </div>
-                  {idx < stages.length - 1 && (
-                    <ArrowRight className="hidden h-4 w-4 shrink-0 text-ink-subtle md:block" />
-                  )}
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {/* Retrieval Execution Timeline */}
-          <Card className="p-5">
-            <h2 className="text-sm font-semibold text-ink">
-              Retrieval Execution Timeline
-            </h2>
-            <p className="mt-0.5 text-xs text-ink-subtle">
-              Per-stage latency waterfall (illustrative demo breakdown)
-            </p>
-            <div className="mt-4 space-y-2.5">
-              {stages.map((stage) => {
-                const pct = Math.max(
-                  6,
-                  Math.round((stage.durationMs / Math.max(1, metrics.totalLatencyMs)) * 100),
-                )
-                return (
-                  <div key={stage.id} className="grid grid-cols-12 items-center gap-3 text-xs">
-                    <span className="col-span-4 truncate font-medium text-ink sm:col-span-3">
-                      {stage.label}
-                    </span>
-                    <div className="col-span-6 h-2.5 overflow-hidden rounded-full bg-surface-subtle sm:col-span-7">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-accent to-lavender transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <span className="col-span-2 text-right font-mono text-ink-muted">
-                      {stage.durationMs}ms
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          </Card>
-
-          {/* Retrieved Chunk Inspector */}
-          <Card className="p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">
-                  Retrieved Chunk Inspector (Top-{config.topK})
-                </h2>
-                <p className="text-xs text-ink-subtle">
-                  Ranked by illustrative cosine + BM25 similarity score
-                </p>
-              </div>
-              <Badge variant="accent">{retrievedChunks.length} chunks</Badge>
-            </div>
-
-            <div className="mt-4 space-y-3">
-              {retrievedChunks.map((chunk, idx) => (
-                <div
-                  key={chunk.id}
-                  className="rounded-2xl border border-line bg-canvas p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-accent">
-                        #{idx + 1}
-                      </span>
-                      <span className="truncate text-xs font-semibold text-ink sm:text-sm">
-                        {chunk.documentName}
-                      </span>
-                      <span className="text-[11px] text-ink-subtle">
-                        · Chunk {chunk.chunkIndex}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[11px] text-ink-subtle">
-                        {chunk.tokens} tok
-                      </span>
-                      <Badge variant="success">Score {chunk.score.toFixed(2)}</Badge>
-                    </div>
-                  </div>
-                  <p className="mt-2.5 text-xs leading-relaxed text-ink-muted sm:text-sm">
-                    {chunk.content}
-                  </p>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {chunk.matchedTerms.map((term) => (
-                      <span
-                        key={term}
-                        className="rounded-md bg-accent-soft/70 px-2 py-0.5 font-mono text-[10px] font-medium text-accent"
-                      >
-                        {term}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
-      </div>
-
-      {/* Mobile Bottom Sheet for RAG Controls */}
-      <Sheet
-        open={configSheetOpen}
-        onClose={() => setConfigSheetOpen(false)}
-        side="bottom"
-        title="RAG Parameters"
-        subtitle="Adjust chunking, Top-K & prompt template"
+      <form
+        onSubmit={event => {
+          event.preventDefault()
+          void runAnalysis()
+        }}
+        className="space-y-5 rounded-2xl border border-line bg-surface p-5 sm:p-6"
       >
-        {renderControls()}
-      </Sheet>
-    </div>
+
+        <div>
+
+          <label
+            htmlFor="studio-query"
+            className="mb-2 block text-sm font-medium"
+          >
+            Test query
+          </label>
+
+          <textarea
+            id="studio-query"
+            rows={2}
+            maxLength={2000}
+            value={query}
+            disabled={loading}
+            onChange={event => setQuery(event.target.value)}
+            placeholder="Enter a question to analyze..."
+            className="w-full resize-none rounded-xl border border-line bg-canvas p-3 text-sm outline-none focus:border-accent"
+          />
+
+        </div>
+
+        {/* Execution mode */}
+
+        <div>
+
+          <p className="mb-2 text-sm font-medium">
+            Execution mode
+          </p>
+
+          <div className="flex flex-wrap gap-2">
+
+            {([
+              ['search', 'Search only'],
+              ['rag', 'Full RAG']
+            ] as const).map(([id, label]) => (
+
+              <button
+                key={id}
+                type="button"
+                disabled={loading}
+                aria-pressed={mode === id}
+                onClick={() => setMode(id)}
+                className={`rounded-lg border px-4 py-2 text-sm ${
+                  mode === id
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-line text-ink-muted'
+                }`}
+              >
+                {label}
+              </button>
+
+            ))}
+
+          </div>
+
+        </div>
+
+        {/* Top-K slider */}
+
+        <div>
+
+          <div className="mb-3 flex items-center justify-between">
+
+            <label
+              htmlFor="top-k"
+              className="text-sm font-medium"
+            >
+              Top-K retrieval
+            </label>
+
+            <span className="rounded-md bg-accent-soft px-2 py-1 text-xs text-accent">
+              {topK} chunks
+            </span>
+
+          </div>
+
+          <input
+            id="top-k"
+            type="range"
+            min={1}
+            max={10}
+            value={topK}
+            disabled={loading}
+            onChange={event =>
+              setTopK(Number(event.target.value))
+            }
+            className="w-full accent-accent"
+          />
+
+          <div className="flex justify-between text-xs text-ink-subtle">
+            <span>1 chunk</span>
+            <span>10 chunks</span>
+          </div>
+
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading || !query.trim()}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50 sm:w-auto"
+        >
+
+          {loading
+            ? <LoaderCircle size={17} className="animate-spin" />
+            : <Play size={17} />
+          }
+
+          {loading ? 'Running analysis...' : 'Run analysis'}
+
+        </button>
+
+      </form>
+
+      {/* Errors */}
+
+      {error && (
+
+        <div
+          role="alert"
+          className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700"
+        >
+          {error}
+        </div>
+
+      )}
+
+      {/* Loading */}
+
+      {loading && (
+
+        <div
+          role="status"
+          className="py-12 text-center text-sm text-ink-muted"
+        >
+          Processing your query...
+        </div>
+
+      )}
+
+      {/* Results */}
+
+      {hasResult && (
+
+        <div className="mt-8 space-y-6">
+
+          <p className="break-words text-xs text-ink-subtle">
+            Results for: {ragResult?.question ?? searchResult?.query}
+          </p>
+
+          {/* Summary metrics */}
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+
+            <div className="rounded-xl border border-line bg-surface p-4">
+
+              <p className="text-xs text-ink-subtle">
+                Response latency
+              </p>
+
+              <p className="mt-2 font-mono text-xl font-semibold">
+                {latency !== undefined
+                  ? `${(latency / 1000).toFixed(2)}s`
+                  : '—'}
+              </p>
+
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface p-4">
+
+              <p className="text-xs text-ink-subtle">
+                Highest similarity
+              </p>
+
+              <p className="mt-2 font-mono text-xl font-semibold">
+                {highestScore?.toFixed(4) ?? '—'}
+              </p>
+
+            </div>
+
+            <div className="rounded-xl border border-line bg-surface p-4">
+
+              <p className="text-xs text-ink-subtle">
+                Generation tokens
+              </p>
+
+              <p className="mt-2 font-mono text-xl font-semibold">
+                {ragResult?.tokenUsage?.total_tokens ?? '—'}
+              </p>
+
+            </div>
+
+          </div>
+
+          {/* Result navigation */}
+
+          <div className="flex overflow-x-auto border-b border-line">
+
+            {TABS.map(item => (
+
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`shrink-0 border-b-2 px-4 py-3 text-sm ${
+                  tab === item.id
+                    ? 'border-accent font-medium text-accent'
+                    : 'border-transparent text-ink-muted'
+                }`}
+              >
+                {item.label}
+              </button>
+
+            ))}
+
+          </div>
+
+          {/* RETRIEVAL TAB */}
+
+          {tab === 'retrieval' && (
+
+            <div className="space-y-3">
+
+              <h2 className="text-sm font-medium">
+                {searchResult
+                  ? 'Retrieved chunks'
+                  : 'Context sources'}
+                {' '}({chunks.length})
+              </h2>
+
+              {chunks.length === 0 && (
+
+                <p className="py-8 text-center text-sm text-ink-subtle">
+                  {ragResult?.generationSkipped
+                    ? 'Generation skipped. Use Search only to inspect raw retrieval results.'
+                    : 'No context available.'}
+                </p>
+
+              )}
+
+              {chunks.map((chunk, index) => (
+
+                <article
+                  key={chunk.id}
+                  className="rounded-xl border border-line bg-surface p-4"
+                >
+
+                  <div className="flex items-center justify-between gap-3">
+
+                    <span className="text-sm font-semibold">
+                      Rank {index + 1}
+                    </span>
+
+                    <span className="font-mono text-sm text-accent">
+                      {chunk.score.toFixed(4)}
+                    </span>
+
+                  </div>
+
+                  <p className="mt-2 break-all text-xs text-ink-subtle">
+                    {chunk.source} · Chunk {chunk.index + 1}
+                  </p>
+
+                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-muted">
+
+                    <div
+                      className="h-full rounded-full bg-accent"
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, chunk.score * 100)
+                        )}%`
+                      }}
+                    />
+
+                  </div>
+
+                  <details className="mt-4">
+
+                    <summary className="cursor-pointer text-sm text-ink-muted">
+                      View extracted passage
+                    </summary>
+
+                    <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed">
+                      {chunk.content}
+                    </p>
+
+                    <p className="mt-3 break-all font-mono text-xs text-ink-subtle">
+                      ID: {chunk.id}
+                    </p>
+
+                  </details>
+
+                </article>
+
+              ))}
+
+            </div>
+
+          )}
+
+          {/* TOKEN ANALYSIS TAB */}
+
+          {tab === 'tokens' && (
+
+            <div className="space-y-5">
+
+              {!ragResult ? (
+
+                <p className="py-8 text-center text-sm text-ink-subtle">
+                  Run Full RAG to analyze generation tokens.
+                </p>
+
+              ) : (
+
+                <>
+
+                  <div className="grid grid-cols-2 gap-3">
+
+                    {[
+                      ['Actual input', ragResult.tokenUsage?.input_tokens],
+                      ['Actual output', ragResult.tokenUsage?.output_tokens],
+                      ['Total tokens', ragResult.tokenUsage?.total_tokens],
+                      ['Estimated input', ragResult.tokenBudget?.estimatedInputTokens],
+                      ['Estimated context', ragResult.tokenBudget?.estimatedContextTokens],
+                      ['Dropped chunks', ragResult.tokenBudget?.droppedChunks],
+                    ].map(([label, value]) => (
+
+                      <div
+                        key={label}
+                        className="rounded-xl border border-line bg-surface p-4"
+                      >
+
+                        <p className="text-xs text-ink-subtle">
+                          {label}
+                        </p>
+
+                        <p className="mt-2 font-mono text-xl font-semibold">
+                          {value ?? '—'}
+                        </p>
+
+                      </div>
+
+                    ))}
+
+                  </div>
+
+                  {ragResult.tokenBudget && (
+
+                    <div className="rounded-xl border border-line bg-surface p-5">
+
+                      <div className="flex justify-between gap-3 text-sm">
+
+                        <span>Estimated input budget usage</span>
+
+                        <span className="font-mono text-accent">
+                          {ragResult.tokenBudget.budgetUtilization}%
+                        </span>
+
+                      </div>
+
+                      <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface-muted">
+
+                        <div
+                          className="h-full rounded-full bg-accent"
+                          style={{
+                            width: `${Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                ragResult.tokenBudget.budgetUtilization
+                              )
+                            )}%`
+                          }}
+                        />
+
+                      </div>
+
+                      <p className="mt-3 text-xs text-ink-subtle">
+
+                        {ragResult.tokenBudget.estimatedInputTokens}
+                        {' / '}
+                        {ragResult.tokenBudget.inputBudget}
+                        {' estimated input tokens'}
+
+                      </p>
+
+                      <p className="mt-1 text-xs text-ink-subtle">
+                        Reserved output:
+                        {' '}
+                        {ragResult.tokenBudget.reservedOutputTokens}
+                        {' tokens'}
+                      </p>
+
+                    </div>
+
+                  )}
+
+                  {ragResult.generationSkipped && (
+
+                    <p className="text-sm text-ink-muted">
+                      Generation was skipped. No LLM generation tokens
+                      were consumed. Embedding usage is separate.
+                    </p>
+
+                  )}
+
+                </>
+
+              )}
+
+            </div>
+
+          )}
+
+          {/* LANGGRAPH WORKFLOW TAB */}
+
+          {tab === 'workflow' && (
+
+            <div>
+
+              {!ragResult ? (
+
+                <p className="py-8 text-center text-sm text-ink-subtle">
+                  Run Full RAG to inspect the LangGraph workflow.
+                </p>
+
+              ) : (
+
+                <div className="mx-auto max-w-md space-y-3">
+
+                  <div className="rounded-xl border border-line p-3 text-center text-sm">
+                    START
+                  </div>
+
+                  <ArrowDown
+                    size={18}
+                    className="mx-auto text-ink-subtle"
+                  />
+
+                  {ragResult.workflow.map((stage, index) => (
+
+                    <div key={`${stage}-${index}`} className="space-y-3">
+
+                      <div className="flex items-center gap-3 rounded-xl border border-line bg-surface p-4">
+
+                        <CheckCircle2
+                          size={19}
+                          className="text-emerald-600"
+                        />
+
+                        <div className="flex-1">
+
+                          <p className="text-sm font-medium capitalize">
+                            {stage}
+                          </p>
+
+                          <p className="mt-1 text-xs text-ink-subtle">
+
+                            {stage === 'retrieve'
+                              ? 'Retrieve relevant document chunks'
+                              : stage === 'evaluate'
+                                ? 'Evaluate semantic relevance'
+                                : stage === 'optimize'
+                                  ? 'Select context within token budget'
+                                  : stage === 'generate'
+                                    ? 'Generate grounded AI answer'
+                                    : stage === 'abstain'
+                                      ? 'Skip generation'
+                                      : 'Workflow operation'}
+
+                          </p>
+
+                        </div>
+
+                      </div>
+
+                      <ArrowDown
+                        size={18}
+                        className="mx-auto text-ink-subtle"
+                      />
+
+                    </div>
+
+                  ))}
+
+                  <div className="rounded-xl border border-line p-3 text-center text-sm">
+                    END
+                  </div>
+
+                  <div className="rounded-xl bg-surface-subtle p-4 text-sm">
+
+                    <p>
+                      Relevance check:
+                      {' '}
+                      {ragResult.relevant ? 'Passed' : 'Not passed'}
+                    </p>
+
+                    <p className="mt-2">
+                      Generation skipped:
+                      {' '}
+                      {ragResult.generationSkipped ? 'Yes' : 'No'}
+                    </p>
+
+                  </div>
+
+                </div>
+
+              )}
+
+            </div>
+
+          )}
+
+          {/* GENERATED ANSWER TAB */}
+
+          {tab === 'answer' && (
+
+            <div className="rounded-xl border border-line bg-surface p-5">
+
+              {ragResult ? (
+
+                <div className="chat-prose">
+
+                  <Markdown remarkPlugins={[remarkGfm]}>
+                    {ragResult.answer}
+                  </Markdown>
+
+                </div>
+
+              ) : (
+
+                <p className="text-sm text-ink-subtle">
+                  Search only does not generate an AI answer.
+                </p>
+
+              )}
+
+            </div>
+
+          )}
+
+        </div>
+
+      )}
+
+      {/* Advanced configuration */}
+
+      <details className="mt-8 rounded-xl border border-line bg-surface p-5">
+
+        <summary className="cursor-pointer text-sm font-medium">
+          Backend configuration
+        </summary>
+
+        <div className="mt-5 space-y-3 text-sm">
+
+          {[
+            ['Embedding provider', 'Google Gemini'],
+            ['Embedding dimensions', '3072'],
+            ['Vector database', 'Supabase PostgreSQL'],
+            ['Vector extension', 'pgvector'],
+            ['Similarity algorithm', 'Cosine similarity'],
+            ['Chunking strategy', 'Recursive character splitting'],
+            ['Chunk size', '500 characters'],
+            ['Chunk overlap', '100 characters'],
+            ['Relevance threshold', '0.55'],
+            ['Input token budget', '2048 estimated tokens'],
+            ['Maximum output', '1024 tokens'],
+            ['AI orchestration', 'LangChain + LangGraph'],
+          ].map(([label, value]) => (
+
+            <div
+              key={label}
+              className="flex flex-wrap justify-between gap-2 border-b border-line pb-2"
+            >
+
+              <span className="text-ink-muted">
+                {label}
+              </span>
+
+              <span className="font-medium">
+                {value}
+              </span>
+
+            </div>
+
+          ))}
+
+          <p className="text-xs text-ink-subtle">
+            Configuration reflects the current backend implementation.
+            These values are read-only.
+          </p>
+
+        </div>
+
+      </details>
+
+    </section>
   )
 }

@@ -1,29 +1,53 @@
-# ContextAI Architecture
+# Architecture
 
-## Overview
+## Design
 
-ContextAI is organized as a monorepo with strict separation between the client application (`apps/web`) and the backend API (`apps/api`).
+React communicates with an Express REST API through the Vite development proxy. The backend owns Google and Supabase credentials. Document ingestion and query processing are separate flows. PostgreSQL persists extracted passages and embeddings; React state holds session conversations, and localStorage holds preferences. The four pages are lazy loaded.
 
-## Frontend Architecture (`apps/web`)
+## Ingestion
 
-### Design System
-- **Theme**: Warm alabaster canvas (`#FCFBF9`), crisp white surfaces (`#FFFFFF`), and subtle indigo/lavender accents (`#4F46E5`, `#8B5CF6`).
-- **Typography**: `Plus Jakarta Sans` for UI and body copy, `Instrument Serif` for editorial hero accents, and `JetBrains Mono` for metrics, scores, and code blocks.
-- **Responsive Strategy**:
-  - **Desktop (`>= 768px`)**: Collapsible left navigation rail (`AppShell`), spacious central workspace, and optional right-side inspector panels.
-  - **Mobile (`< 768px`)**: Bottom navigation bar with safe-area padding (`env(safe-area-inset-bottom)`), `100dvh` viewport sizing for mobile keyboards, and bottom sheets (`Sheet.tsx`) for source citations, conversation history, document previews, and RAG parameter controls.
+```mermaid
+flowchart LR
+    F[PDF or TXT] --> M[Multer validation]
+    M --> T[Extract text]
+    T --> C[Recursive character splitting]
+    C --> E[Gemini document embeddings]
+    E --> D[(Documents and document chunks)]
+```
 
-### Feature Modules
-- `features/landing`: Marketing landing page, interactive product preview, and visual RAG pipeline overview.
-- `features/chat`: Multi-conversation workspace with markdown/GFM rendering, file attachments, citation cards, expandable source inspector, and loading/empty/error states.
-- `features/library`: Drag-and-drop and file-picker upload simulation (`.pdf`, `.docx`, `.txt`), search/type filtering, grid/list views, preview modal/sheet, and delete confirmation dialog.
-- `features/playground`: Local-state RAG parameter controls (chunk size, overlap, Top-K, embedding model, prompt template), LangGraph node visualization, token/context gauges, retrieved chunk inspector, and execution timeline.
-- `features/settings`: Profile, AI model preferences, RAG defaults, appearance preferences (persisted in `localStorage`), and live `/api/health` connectivity check.
+Multer uses in-memory storage, one file up to 10 MiB. Extraction requires readable text; no OCR. Recursive splitting targets 500 characters with 100-character overlap. A maximum of 100 chunks is accepted. Embeddings have 3072 dimensions. The controller writes document metadata and bulk inserts chunks; failed indexing attempts best-effort metadata cleanup, not a cross-service atomic transaction. Original binary files are not stored by this design.
 
-### API & Proxy Boundary
-- `vite.config.ts` proxies `/api/*` requests to `http://localhost:4000`.
-- `src/lib/env.ts` reads `VITE_API_BASE_URL` (defaulting to relative `/api` paths) with zero secrets stored in client code.
+## Query execution
 
-## Backend Architecture (`apps/api`)
-- Express 5 server with `helmet` security headers and `cors` configured for `CLIENT_URL` (`http://localhost:5173` by default).
-- Exposes `GET /api/health` returning `{ status: "healthy", service: "ContextAI API" }`.
+```mermaid
+flowchart TD
+    S([START]) --> R[retrieve]
+    R --> E[evaluate]
+    E -->|Highest score >= 0.55| G[generate node]
+    E -->|Below threshold| A[abstain node]
+    G --> O[Optimize context inside generate]
+    O -->|No chunks fit| B[Return without generation]
+    O -->|Chunks fit| L[Invoke prompt and Gemini]
+    A --> Z([END])
+    B --> Z
+    L --> Z
+```
+
+The four registered LangGraph nodes are retrieve, evaluate, generate and abstain. `optimize` is a workflow trace stage inside generate, not a separate registered graph node. Query embedding and `match_chunks` retrieval occur before evaluation. The threshold is a heuristic applied to the highest result, not a calibrated probability or per-chunk filter. Search-only bypasses generation and exposes raw ranked results.
+
+## Context budget
+
+`tokens.ts` estimates tokens as `ceil(characterCount / 4)`. It formats the actual prompt messages and adds a 20-token allowance, then greedily accepts ranked chunks if the candidate prompt fits the 2048 estimated input budget. The reported reservation is 1024 output tokens. Estimates are not a tokenizer or hard provider-side limit. Actual generation usage is returned when supplied by the provider; embeddings are not included in that usage.
+
+## Response interpretation
+
+`pipeline.ts` maps retained context to numbered sources. For a relevant result these sources represent supplied context, not a verified list of claims cited by the model. `retrievedCount` and `highestScore` reflect final graph chunks (which may be reduced by optimization), not always raw retrieval. `generationSkipped` is derived from the absence of `generate` in the execution trace. A relevant query may still skip generation if no context fits. An LLM-generated abstention is also possible even when generation runs.
+
+## Trade-offs
+
+- Exact vector search favors simplicity over large-corpus scalability.
+- Stateless questions avoid conversation-context complexity.
+- Approximate token budgeting is inexpensive but imperfect.
+- External AI/database calls contribute variable latency.
+- Local-only deployment reduces exposure but does not implement authentication.
+- No retry-safe ingestion transaction or duplicate detection is guaranteed.
