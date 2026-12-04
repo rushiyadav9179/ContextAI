@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { supabase } from "../config/supabase.js";
+import { restrictDemoMode } from "../middleware/demo.middleware.js";
 
 const router = Router();
 
@@ -84,7 +85,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // 3. Delete document
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", restrictDemoMode, async (req, res) => {
 
   const parsed = z.string().uuid().safeParse(req.params.id);
 

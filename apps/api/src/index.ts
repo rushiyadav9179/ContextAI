@@ -12,6 +12,11 @@ import documentManagementRoutes from "./routes/document-management.routes.js";
 
 const app = express();
 
+// Trust the reverse proxy in production
+if (process.env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
+}
+
 app.disable("x-powered-by");
 
 app.use(helmet());
@@ -92,8 +97,12 @@ app.use("/api", (_req, res) => {
 const port = Number(process.env.PORT || 4000);
 
 // Local access only by default
-const host = process.env.HOST || "127.0.0.1";
-
+const host =
+  process.env.HOST ||
+  (process.env.NODE_ENV === "production"
+    ? "0.0.0.0"
+    : "127.0.0.1");
+    
 app.listen(port, host, () => {
   console.log(
     `ContextAI API running at http://${host}:${port}`
