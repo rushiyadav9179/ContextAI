@@ -1,3 +1,5 @@
+import { env } from '@/lib/env'
+
 export interface ApiDocument {
   id: string
   name: string
@@ -19,7 +21,11 @@ async function request<T>(
   options?: RequestInit
 ): Promise<T> {
 
-  const response = await fetch(url, options)
+  const response = await fetch(
+  `${env.apiBaseUrl}${url}`,
+  options
+)
+
   const data = await response.json()
 
   if (!response.ok || !data.success) {

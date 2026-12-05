@@ -1,3 +1,5 @@
+import { env } from '@/lib/env'
+
 export interface ApiCitation {
   index: number
   chunkId: string
@@ -64,7 +66,7 @@ async function request<T>(
   body: object
 ): Promise<T> {
 
-  const response = await fetch(endpoint, {
+  const response = await fetch(`${env.apiBaseUrl}${endpoint}`, {
     method: 'POST',
 
     headers: {
